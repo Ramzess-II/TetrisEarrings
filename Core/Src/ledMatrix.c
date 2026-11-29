@@ -36,6 +36,29 @@ void SetPixel(uint8_t x, uint8_t y, uint8_t r, uint8_t g, uint8_t b) {        //
 }
 
 
+// Читаем текущий цвет пикселя обратно из буфера DMA (без отдельного RGB-буфера в RAM)
+void GetPixel(uint8_t x, uint8_t y, uint8_t *r, uint8_t *g, uint8_t *b) {
+    *r = *g = *b = 0;
+    if (x >= MAX_X || y >= MAX_Y) return;
+    uint16_t base = GetLEDIndex(x, y) * 24;
+    uint32_t color = 0;
+    for (uint8_t i = 0; i < 24; i++) {
+        color = (color << 1) | (pwmData[base + i] == 38);
+    }
+    *g = color >> 16;
+    *r = color >> 8;
+    *b = color;
+}
+
+// Прибавляем цвет к уже нарисованному (с насыщением), а не затираем его -
+// так перекрывающиеся объекты складываются по яркости без темных "выемок"
+void AddPixel(uint8_t x, uint8_t y, uint8_t r, uint8_t g, uint8_t b) {
+    uint8_t r0, g0, b0;
+    GetPixel(x, y, &r0, &g0, &b0);
+    uint16_t nr = r0 + r, ng = g0 + g, nb = b0 + b;
+    SetPixel(x, y, nr > 255 ? 255 : nr, ng > 255 ? 255 : ng, nb > 255 ? 255 : nb);
+}
+
 void UpdateMatrix(void) {                                                     // Отправка готового буфера на матрицу
     for (uint16_t i = NUM_LEDS * 24; i < WS2812_BUFFER_SIZE; i++) {           // Гарантируем, что в конце массива остались нули для сигнала RESET
         pwmData[i] = 0;

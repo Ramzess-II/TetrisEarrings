@@ -2,8 +2,9 @@
 //----------------------- переменные из других файлов --------------------------------//
 
 //----------------------- переменные из этого файла ----------------------------------//
-int heart_brightness = 5;   // Переменные для Сердца
-int heart_fade_step = 2;
+static uint8_t heart_tick = 0;   // Кадр внутри цикла сердцебиения
+static uint8_t heart_level = 0;  // Текущая "сила" удара, 0..100
+static uint8_t heart_target = 0; // До какой силы сейчас разгоняется удар (0 - затухание)
 
 //------------------------------ функции ---------------------------------------------//
 void DrawSmiley(void) {                                                 // Рисуем тестовый смайлик
@@ -71,17 +72,33 @@ void DrawHeart(uint8_t brightness) {
     SetPixel(3, 3, r, g, b);
 }
 
-// --- ТИК СЕРДЦА ---
-void Heart_Tick(void) {
-    DrawHeart(heart_brightness);
-    UpdateMatrix();
+// --- ТИК СЕРДЦА: ритм "тук-тук - пауза", как у настоящего сердца ---
+#define HEART_CYCLE      36  // Длина цикла в кадрах по 30 мс (~1.1 с, спокойный пульс)
+#define HEART_BEAT2_TICK 8   // Второй, более слабый удар через ~240 мс после первого
+#define HEART_MIN        5   // Яркость между ударами (сердце тлеет, а не гаснет)
+#define HEART_MAX        60  // Яркость на пике удара
 
-    heart_brightness += heart_fade_step;
-    if (heart_brightness >= 60) {
-        heart_fade_step = -2;
-    } else if (heart_brightness <= 5) {
-        heart_fade_step = 2;
+void Heart_Tick(void) {
+    if (heart_tick == 0) heart_target = 100;               // "Тук"
+    if (heart_tick == HEART_BEAT2_TICK) heart_target = 70;  // "тук"
+
+    if (heart_target > heart_level) {
+        // Быстрый, но плавный подъем (за ~5 кадров), а не скачок за один кадр
+        heart_level += (heart_target - heart_level + 1) / 2;
+        if (heart_level + 2 >= heart_target) {
+            heart_level = heart_target;
+            heart_target = 0;
+        }
+    } else {
+        heart_level = heart_level * 85 / 100; // Мягкое затухание после удара
     }
+    heart_tick = (heart_tick + 1) % HEART_CYCLE;
+
+    // Квадратичная кривая: глаз воспринимает яркость светодиода нелинейно,
+    // с ней затухание выглядит ровным, без резкого "провала" внизу
+    uint8_t brightness = HEART_MIN + (uint16_t)heart_level * heart_level * (HEART_MAX - HEART_MIN) / 10000;
+    DrawHeart(brightness);
+    UpdateMatrix();
 }
 
 // --- АНИМАЦИЯ ПЕРЕХОДА (ШТОРКА) ---
@@ -151,6 +168,13 @@ void ShutdownAnim(void) {
 }
 
 // ================= РЕЖИМ: ОГОНЬ (Динамичный, с отрывом пламени) =================
+// Огонь делит память с другими режимами - без очистки первые кадры показывали бы их остатки
+void Fire_Init(void) {
+    for (int y = 0; y < MAX_Y; y++) {
+        for (int x = 0; x < MAX_X; x++) heat_map[y][x] = 0;
+    }
+}
+
 void Fire_Tick(void) {
     // 1. Остывание и движение вверх (читаем сверху вниз)
     for (int y = MAX_Y - 1; y >= 1; y--) {
@@ -233,11 +257,13 @@ void Matrix_Init(void) {
 }
 
 // ================= РЕЖИМ: МАТРИЦА (Только зеленый) =================
+// Вызывается раз в 40 мс. Каждая капля падает со своей скоростью (раз в 2..4 кадра),
+// поэтому быстрые капли оставляют длинный след, медленные - короткий: появляется глубина.
 void Matrix_Tick(void) {
     // 1. Плавное затухание старых следов
     for (int y = 0; y < MAX_Y; y++) {
         for (int x = 0; x < MAX_X; x++) {
-            if (m_grid[y][x] >= 6) m_grid[y][x] -= 6; // Скорость исчезновения хвоста
+            if (m_grid[y][x] >= 3) m_grid[y][x] -= 3; // Скорость исчезновения хвоста
             else m_grid[y][x] = 0;
         }
     }
@@ -245,26 +271,28 @@ void Matrix_Tick(void) {
     // 2. Движение капель вниз
     for (int x = 0; x < MAX_X; x++) {
         if (m_heads[x] >= 0) {
-            m_grid[m_heads[x]][x] = 60; // Ярко-зеленая голова
-            m_heads[x]--;               // Капля падает ниже
-        } else {
-            // Шанс появления новой капли сверху
-            if (rand() % 12 == 0) {
-                m_heads[x] = MAX_Y - 1;
+            if (--m_wait[x] == 0) {
+                m_wait[x] = m_speed[x];
+                m_grid[m_heads[x]][x] = 60; // Голова уходит ниже, оставляя за собой яркий след
+                m_heads[x]--;
             }
+        } else if (rand() % 24 == 0) {      // Шанс появления новой капли сверху
+            m_heads[x] = MAX_Y - 1;
+            m_speed[x] = 2 + rand() % 3;
+            m_wait[x] = m_speed[x];
         }
     }
 
-    // 3. Рендер в ЧИСТО зеленый цвет
+    // 3. Рендер: зеленый след и голова чуть другого, салатового оттенка зеленого
     ClearScreen();
     for (int y = 0; y < MAX_Y; y++) {
         for (int x = 0; x < MAX_X; x++) {
             uint8_t val = m_grid[y][x];
-            if (val > 0) {
-                // Никаких примесей красного или синего, только чистая яркость зеленого
-                SetPixel(x, y, 0, val, 0);
-            }
+            if (val > 0) SetPixel(x, y, 0, val, 0);
         }
+    }
+    for (int x = 0; x < MAX_X; x++) {
+        if (m_heads[x] >= 0) SetPixel(x, m_heads[x], 14, 70, 0);
     }
     UpdateMatrix();
 }
@@ -279,28 +307,36 @@ void Stars_Init(void) {
     }
 }
 
+#define STAR_RISING  0x80  // Флаг в st_state: звезда еще разгорается
+#define STAR_COLOR   0x07  // Младшие биты st_state: оттенок звезды (1..3), 0 - клетка пустая
+
 void Stars_Tick(void) {
     for (int y = 0; y < MAX_Y; y++) {
         for (int x = 0; x < MAX_X; x++) {
+            uint8_t s = st_state[y][x];
 
-            // Если клетка пустая (нет звезды)
-            if (st_state[y][x] == 0) {
-                // Шанс появления уменьшен почти в 10 раз (0.2%), чтобы звезд было мало
-                if (rand() % 1000 < 4) {
+            if (s == 0) {
+                // Новая звезда появляется редко (0.3% на клетку за кадр) и с нулевой яркости
+                if (rand() % 1000 < 3) {
                     // Выбираем оттенок: 1 (Красный), 2 (Синий), 3 (Фиолетовый)
-                    st_state[y][x] = 1 + (rand() % 3);
-
-                    // РЕЗКАЯ ВСПЫШКА: сразу задаем высокую случайную яркость от 50 до 80
-                    st_bright[y][x] = 50 + (rand() % 30);
-                }
-            }
-            else {
-                // Если звезда уже есть - она только ТУХНЕТ
-                if (st_bright[y][x] > 4) {
-                    st_bright[y][x] -= 3; // Скорость затухания (чем больше цифра, тем быстрее гаснет)
-                } else {
+                    st_state[y][x] = (1 + (rand() % 3)) | STAR_RISING;
                     st_bright[y][x] = 0;
-                    st_state[y][x] = 0;   // Звезда полностью погасла, клетка свободна
+                }
+            } else if (s & STAR_RISING) {
+                // Быстро, но плавно разгорается и в случайный момент на пике начинает гаснуть
+                st_bright[y][x] += 8;
+                if (st_bright[y][x] >= 72 || (st_bright[y][x] >= 40 && rand() % 3 == 0)) {
+                    st_state[y][x] = s & STAR_COLOR;
+                }
+            } else {
+                // Медленно гаснет: чем тусклее, тем медленнее - глазу это кажется ровным угасанием
+                uint8_t b = st_bright[y][x];
+                b -= b / 12 + 1;
+                if (b < 2) {
+                    st_bright[y][x] = 0;
+                    st_state[y][x] = 0; // Звезда погасла, клетка свободна
+                } else {
+                    st_bright[y][x] = b;
                 }
             }
         }
@@ -310,22 +346,12 @@ void Stars_Tick(void) {
     ClearScreen();
     for (int y = 0; y < MAX_Y; y++) {
         for (int x = 0; x < MAX_X; x++) {
-            if (st_state[y][x] != 0) {
-                uint8_t b = st_bright[y][x];
-                uint8_t s = st_state[y][x];
-                uint8_t red = 0, green = 0, blue = 0;
-
-                // Назначаем цвета
-                if (s == 1) {
-                    red = b; blue = b / 6;       // Красный
-                } else if (s == 2) {
-                    red = b / 6; blue = b;       // Синий
-                } else if (s == 3) {
-                    red = b / 2; blue = b;       // Фиолетовый
-                }
-
-                SetPixel(x, y, red, green, blue);
-            }
+            uint8_t color = st_state[y][x] & STAR_COLOR;
+            if (color == 0) continue;
+            uint8_t b = st_bright[y][x];
+            if (color == 1)      SetPixel(x, y, b, 0, b / 6);      // Красный
+            else if (color == 2) SetPixel(x, y, b / 6, 0, b);      // Синий
+            else                 SetPixel(x, y, b / 2, 0, b);      // Фиолетовый
         }
     }
     UpdateMatrix();
@@ -412,11 +438,12 @@ void DrawSmoothBall(int16_t x, int16_t y, uint8_t r, uint8_t g, uint8_t b) {
     uint8_t w01 = ((100 - rx) * ry) / 100;         // Левый нижний
     uint8_t w11 = (rx * ry) / 100;                 // Правый нижний
 
-    // Отрисовываем 4 пикселя, пропорционально распределяя яркость цвета (с защитой от границ в SetPixel)
-    if (w00 > 0) SetPixel(px,     py,     (r * w00)/100, (g * w00)/100, (b * w00)/100);
-    if (w10 > 0) SetPixel(px + 1, py,     (r * w10)/100, (g * w10)/100, (b * w10)/100);
-    if (w01 > 0) SetPixel(px,     py + 1, (r * w01)/100, (g * w01)/100, (b * w01)/100);
-    if (w11 > 0) SetPixel(px + 1, py + 1, (r * w11)/100, (g * w11)/100, (b * w11)/100);
+    // Отрисовываем 4 пикселя, пропорционально распределяя яркость цвета. AddPixel складывает
+    // свет с уже нарисованным, поэтому перекрывшиеся мячики не "выедают" друг друга.
+    if (w00 > 0) AddPixel(px,     py,     (r * w00)/100, (g * w00)/100, (b * w00)/100);
+    if (w10 > 0) AddPixel(px + 1, py,     (r * w10)/100, (g * w10)/100, (b * w10)/100);
+    if (w01 > 0) AddPixel(px,     py + 1, (r * w01)/100, (g * w01)/100, (b * w01)/100);
+    if (w11 > 0) AddPixel(px + 1, py + 1, (r * w11)/100, (g * w11)/100, (b * w11)/100);
 }
 
 // ================= РЕЖИМ: ПИНГ-ПОНГ =================
@@ -474,31 +501,22 @@ void Balls_Tick(void) {
             int16_t dist_x = (balls_data[i].x > balls_data[j].x) ? (balls_data[i].x - balls_data[j].x) : (balls_data[j].x - balls_data[i].x);
             int16_t dist_y = (balls_data[i].y > balls_data[j].y) ? (balls_data[i].y - balls_data[j].y) : (balls_data[j].y - balls_data[i].y);
 
-            if (dist_x < 100 && dist_y < 100) {
+            // Сталкиваем, только если мячики сближаются. Тогда после обмена скоростями они
+            // сами разлетаются в следующих кадрах, и не нужно рывком расталкивать их на
+            // целый пиксель (раньше от этого мячики заметно дергались в момент удара).
+            int16_t rel_x = balls_data[i].x - balls_data[j].x;
+            int16_t rel_y = balls_data[i].y - balls_data[j].y;
+            int16_t rel_dx = balls_data[i].dx - balls_data[j].dx;
+            int16_t rel_dy = balls_data[i].dy - balls_data[j].dy;
+            int32_t approach = (int32_t)rel_x * rel_dx + (int32_t)rel_y * rel_dy;
+
+            if (dist_x < 100 && dist_y < 100 && approach < 0) {
                 int16_t temp_dx = balls_data[i].dx;
                 int16_t temp_dy = balls_data[i].dy;
                 balls_data[i].dx = balls_data[j].dx;
                 balls_data[i].dy = balls_data[j].dy;
                 balls_data[j].dx = temp_dx;
                 balls_data[j].dy = temp_dy;
-
-                balls_data[i].x += balls_data[i].dx * 5;
-                balls_data[i].y += balls_data[i].dy * 5;
-                balls_data[j].x += balls_data[j].dx * 5;
-                balls_data[j].y += balls_data[j].dy * 5;
-
-                // Раздвижка после столкновения может вытолкнуть мячик за поле
-                // (например, если он ударился о шарик сразу после отскока от стены) —
-                // возвращаем его в границы, иначе DrawSmoothBall получит "залётные" координаты.
-                if (balls_data[i].x < 0) balls_data[i].x = 0;
-                else if (balls_data[i].x > max_x) balls_data[i].x = max_x;
-                if (balls_data[i].y < 0) balls_data[i].y = 0;
-                else if (balls_data[i].y > max_y) balls_data[i].y = max_y;
-
-                if (balls_data[j].x < 0) balls_data[j].x = 0;
-                else if (balls_data[j].x > max_x) balls_data[j].x = max_x;
-                if (balls_data[j].y < 0) balls_data[j].y = 0;
-                else if (balls_data[j].y > max_y) balls_data[j].y = max_y;
 
                 ChangeBallColor(i);
                 ChangeBallColor(j);
@@ -516,22 +534,37 @@ void Balls_Tick(void) {
 }
 
 // ================= РЕЖИМ: СНЕГОПАД =================
-#define SNOW_FLAKES       3   // Сколько снежинок может лететь одновременно
+#define SNOW_FLAKES       4   // Сколько снежинок может лететь одновременно
 #define SNOW_PILE_ROWS    2   // Сугроб растет максимум на 2 нижние строки
-#define SNOW_CELL_FULL    60  // Сколько "снега" вмещает одна клетка сугроба (и ее яркость)
-#define SNOW_MELT_CHANCE  30  // Клетка сугроба теряет единицу снега с шансом 1 из N за кадр
-#define SNOW_DROP_CENTER  30  // Сколько снега снежинка кладет в свою колонку...
-#define SNOW_DROP_SIDE    12  // ...и в каждую соседнюю
+#define SNOW_CELL_FULL    60  // Сколько "снега" вмещает одна клетка сугроба
+#define SNOW_MELT_CHANCE  15  // Клетка сугроба теряет единицу снега с шансом 1 из N за кадр
+#define SNOW_FADE_STEP    10  // На сколько % за кадр снежинка зажигается/гаснет (10 кадров = 0.3 с)
+#define SNOW_DROP_CENTER  3   // Сколько снега за кадр растворения уходит в колонку снежинки...
+#define SNOW_DROP_SIDE    1   // ...и в каждую соседнюю
+#define SNOW_SLOPE        20  // При таком перепаде высот соседних колонок снег осыпается вбок
+#define SNOW_SPAWN_MIN    30  // Пауза между снежинками: от 30 кадров (0.9 с)...
+#define SNOW_SPAWN_MAX    70  // ...до 70 кадров (2.1 с)
+#define SNOW_STEP_FADE    30  // Какую часть (%) шага на строку вниз светодиоды перетекают; остальное время снежинка стоит четко в своих клетках
+#define SNOW_CENTER_LUM   40  // Яркость центра снежинки
+#define SNOW_ARM_LUM      12  // Яркость лучей снежинки
+
+// Формы снежинок: центр + 4 луча, смещения {dx, dy} от центра (первый элемент - сам центр)
+static const int8_t snow_shapes[2][5][2] = {
+    {{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1}},    // "+"
+    {{0, 0}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}},  // "x" - крестик под 45 градусов
+};
 
 void Snow_Init(void) {
     for (int i = 0; i < SNOW_FLAKES; i++) snow_flakes[i].active = 0;
     for (int y = 0; y < SNOW_PILE_ROWS; y++) {
         for (int x = 0; x < MAX_X; x++) snow_pile[y][x] = 0;
     }
+    snow_next_spawn = 0; // Первая снежинка - сразу
 }
 
 // Сколько нижних строк в колонке уже заполнено снегом целиком
 static uint8_t SnowGroundLevel(int8_t x) {
+    if (x < 0 || x >= MAX_X) return 0;
     uint8_t level = 0;
     while (level < SNOW_PILE_ROWS && snow_pile[level][x] >= SNOW_CELL_FULL) level++;
     return level;
@@ -551,89 +584,142 @@ static void SnowDeposit(int8_t x, uint8_t amount) {
     }
 }
 
-// Снежинка: яркий центр и четыре тусклых луча. Форма чередуется "+" и "x",
-// поэтому снежинка будто медленно поворачивается и мерцает на лету.
-static void DrawSnowflake(int8_t cx, int8_t cy, uint8_t diagonal) {
-    const uint8_t ar = 5, ag = 6, ab = 10; // Лучи - тусклые, холодно-белые
-    if (diagonal) {
-        SetPixel(cx - 1, cy - 1, ar, ag, ab); SetPixel(cx + 1, cy - 1, ar, ag, ab);
-        SetPixel(cx - 1, cy + 1, ar, ag, ab); SetPixel(cx + 1, cy + 1, ar, ag, ab);
-    } else {
-        SetPixel(cx - 1, cy, ar, ag, ab); SetPixel(cx + 1, cy, ar, ag, ab);
-        SetPixel(cx, cy - 1, ar, ag, ab); SetPixel(cx, cy + 1, ar, ag, ab);
+// Снимаем единицу снега с верхушки колонки (для осыпания вбок)
+static void SnowTakeTop(int8_t x) {
+    if (snow_pile[1][x] > 0) snow_pile[1][x]--;
+    else if (snow_pile[0][x] > 0) snow_pile[0][x]--;
+}
+
+// Добавляем яркость в колонку x на высоте y (в субпикселях). Большую часть шага
+// снежинка стоит четко в своей строке, и только в середине шага (SNOW_STEP_FADE %)
+// светодиоды плавно перетекают со строки на строку - без размазывания на две клетки.
+static void SnowAddLum(uint8_t lum[MAX_Y][MAX_X], int8_t x, int16_t y, uint8_t intensity) {
+    if (x < 0 || x >= MAX_X) return;
+    int16_t row = y / 100;
+    int16_t frac = y % 100;
+    if (frac < 0) { frac += 100; row--; }
+
+    int16_t w = (frac - (50 - SNOW_STEP_FADE / 2)) * 100 / SNOW_STEP_FADE; // Доля верхней строки, %
+    if (w < 0) w = 0;
+    else if (w > 100) w = 100;
+
+    uint8_t parts[2];
+    parts[1] = intensity * w / 100;
+    parts[0] = intensity - parts[1];
+    for (uint8_t k = 0; k < 2; k++) {
+        int16_t r = row + k;
+        if (r >= 0 && r < MAX_Y && parts[k] > 0) {
+            uint16_t sum = lum[r][x] + parts[k];
+            lum[r][x] = (sum > 255) ? 255 : sum;
+        }
     }
-    SetPixel(cx, cy, 28, 30, 40); // Центр - яркий
+}
+
+// Самая низкая высота центра, на которой ни один луч снежинки еще не уходит в сугроб
+static int16_t SnowRestY(uint8_t i) {
+    int8_t best = 0;
+    for (uint8_t k = 0; k < 5; k++) {
+        const int8_t *d = snow_shapes[snow_flakes[i].shape][k];
+        int8_t need = SnowGroundLevel(snow_flakes[i].x + d[0]) - d[1];
+        if (need > best) best = need;
+    }
+    return best * 100;
 }
 
 void Snow_Tick(void) {
-    // 1. Новая снежинка: редко и не вплотную к другой, только что появившейся сверху
-    if (rand() % 100 < 3) {
-        int8_t nx = rand() % MAX_X;
+    // 1. Новая снежинка по таймеру (без долгих пустых пауз). Появляется целиком
+    //    в верхней части экрана и плавно зажигается; колонки 1..4 - лучи всегда видны полностью.
+    if (snow_next_spawn > 0) {
+        snow_next_spawn--;
+    } else {
+        int8_t nx = 1 + rand() % (MAX_X - 2);
+        uint8_t speed = 6 + (rand() % 3);
         uint8_t crowded = 0;
         for (int i = 0; i < SNOW_FLAKES; i++) {
-            if (snow_flakes[i].active && snow_flakes[i].y > (MAX_Y - 4) * 100 &&
-                abs(snow_flakes[i].x - nx) <= 2) {
-                crowded = 1;
+            if (snow_flakes[i].active && !snow_flakes[i].landed && abs(snow_flakes[i].x - nx) <= 2) {
+                if (snow_flakes[i].y > (MAX_Y - 5) * 100) crowded = 1;          // Еще слишком близко к месту появления
+                if (snow_flakes[i].speed < speed) speed = snow_flakes[i].speed; // Не догонять снежинку под собой
             }
         }
         for (int i = 0; i < SNOW_FLAKES && !crowded; i++) {
             if (!snow_flakes[i].active) {
                 snow_flakes[i].x = nx;
-                snow_flakes[i].y = MAX_Y * 100;          // Центр чуть выше экрана - снежинка "вплывает" сверху
-                snow_flakes[i].speed = 5 + (rand() % 5); // Намного медленнее дождя: снег парит
-                snow_flakes[i].phase = rand();
+                snow_flakes[i].y = (MAX_Y - 2) * 100; // Центр на 9-й строке, верхний луч - на самой верхней
+                snow_flakes[i].speed = speed;
+                snow_flakes[i].bright = 0;
+                snow_flakes[i].shape = rand() % 2;
+                snow_flakes[i].landed = 0;
                 snow_flakes[i].active = 1;
+                snow_next_spawn = SNOW_SPAWN_MIN + rand() % (SNOW_SPAWN_MAX - SNOW_SPAWN_MIN);
                 break;
             }
         }
     }
 
-    // 2. Падение, покачивание и приземление на сугроб
+    // 2. Падение; легшая на сугроб снежинка замирает, плавно гаснет и понемногу отдает снег сугробу
     for (int i = 0; i < SNOW_FLAKES; i++) {
         if (!snow_flakes[i].active) continue;
 
-        snow_flakes[i].y -= snow_flakes[i].speed;
-        snow_flakes[i].phase++;
-
-        if (rand() % 25 == 0) { // Ветерок: изредка сносит на колонку в сторону
-            int8_t nx = snow_flakes[i].x + ((rand() & 1) ? 1 : -1);
-            if (nx >= 0 && nx < MAX_X) snow_flakes[i].x = nx;
-        }
-
-        int8_t cy = snow_flakes[i].y / 100;
-        if (cy <= SnowGroundLevel(snow_flakes[i].x)) {
-            // Легла на сугроб: больше снега в свою колонку, немного - в соседние
+        if (!snow_flakes[i].landed) {
+            if (snow_flakes[i].bright < 100) snow_flakes[i].bright += SNOW_FADE_STEP;
+            snow_flakes[i].y -= snow_flakes[i].speed;
+            int16_t rest = SnowRestY(i);
+            if (snow_flakes[i].y <= rest) {
+                snow_flakes[i].y = rest;
+                snow_flakes[i].landed = 1;
+            }
+        } else {
             SnowDeposit(snow_flakes[i].x, SNOW_DROP_CENTER);
             SnowDeposit(snow_flakes[i].x - 1, SNOW_DROP_SIDE);
             SnowDeposit(snow_flakes[i].x + 1, SNOW_DROP_SIDE);
-            snow_flakes[i].active = 0;
+            snow_flakes[i].bright = (snow_flakes[i].bright > SNOW_FADE_STEP) ? snow_flakes[i].bright - SNOW_FADE_STEP : 0;
+            if (snow_flakes[i].bright == 0) snow_flakes[i].active = 0;
         }
     }
 
-    // 3. Сугроб: верхний слой оседает на место растаявшего нижнего, и весь снег потихоньку тает
+    // 3. Сугроб: верхний слой оседает вниз, снег осыпается с горок к соседям, и всё потихоньку тает
     for (int8_t x = 0; x < MAX_X; x++) {
         uint8_t room = SNOW_CELL_FULL - snow_pile[0][x];
         uint8_t move = (snow_pile[1][x] < room) ? snow_pile[1][x] : room;
         snow_pile[0][x] += move;
         snow_pile[1][x] -= move;
-
+    }
+    for (int8_t x = 0; x < MAX_X - 1; x++) {
+        int16_t h0 = snow_pile[0][x] + snow_pile[1][x];
+        int16_t h1 = snow_pile[0][x + 1] + snow_pile[1][x + 1];
+        if (h0 > h1 + SNOW_SLOPE) {
+            SnowTakeTop(x);
+            SnowDeposit(x + 1, 1);
+        } else if (h1 > h0 + SNOW_SLOPE) {
+            SnowTakeTop(x + 1);
+            SnowDeposit(x, 1);
+        }
+    }
+    for (int8_t x = 0; x < MAX_X; x++) {
         for (uint8_t row = 0; row < SNOW_PILE_ROWS; row++) {
             if (snow_pile[row][x] > 0 && rand() % SNOW_MELT_CHANCE == 0) snow_pile[row][x]--;
         }
     }
 
-    // 4. Отрисовка: сначала снежинки, поверх - сугроб, чтобы лучи
-    //    подлетающей снежинки "тонули" в снегу, а не прожигали в нем темные дырки
-    ClearScreen();
+    // 4. Отрисовка через буфер яркости: сугроб и снежинки складываются, а не затирают
+    //    друг друга, так что легшая снежинка мягко "растворяется" в снегу
+    uint8_t lum[MAX_Y][MAX_X] = {0};
+    for (uint8_t row = 0; row < SNOW_PILE_ROWS; row++) {
+        for (uint8_t x = 0; x < MAX_X; x++) lum[row][x] = snow_pile[row][x] * 2 / 3;
+    }
     for (int i = 0; i < SNOW_FLAKES; i++) {
-        if (snow_flakes[i].active) {
-            DrawSnowflake(snow_flakes[i].x, snow_flakes[i].y / 100, (snow_flakes[i].phase / 10) & 1);
+        if (!snow_flakes[i].active) continue;
+        uint8_t center = SNOW_CENTER_LUM * snow_flakes[i].bright / 100;
+        uint8_t arm = SNOW_ARM_LUM * snow_flakes[i].bright / 100;
+        for (uint8_t k = 0; k < 5; k++) {
+            const int8_t *d = snow_shapes[snow_flakes[i].shape][k];
+            SnowAddLum(lum, snow_flakes[i].x + d[0], snow_flakes[i].y + d[1] * 100, k == 0 ? center : arm);
         }
     }
-    for (uint8_t row = 0; row < SNOW_PILE_ROWS; row++) {
+    for (uint8_t y = 0; y < MAX_Y; y++) {
         for (uint8_t x = 0; x < MAX_X; x++) {
-            uint8_t v = snow_pile[row][x];
-            if (v > 0) SetPixel(x, row, v / 2, v / 2, (v * 2) / 3); // Чем меньше снега, тем тусклее
+            uint8_t L = lum[y][x];
+            SetPixel(x, y, L * 7 / 10, L * 3 / 4, L); // Холодный бело-голубой оттенок
         }
     }
 

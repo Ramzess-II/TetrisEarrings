@@ -12,6 +12,8 @@ extern "C" {
 #define heat_map (state.f.heat)
 #define m_grid   (state.m.grid)
 #define m_heads  (state.m.heads)
+#define m_speed  (state.m.speed)
+#define m_wait   (state.m.wait)
 
 #define st_bright (state.st.brightness)
 #define st_state  (state.st.state)
@@ -20,11 +22,13 @@ extern "C" {
 
 #define snow_flakes (state.sn.flakes)
 #define snow_pile   (state.sn.pile)
+#define snow_next_spawn (state.sn.next_spawn)
 //----------------------- объявим функции ------------------------------------//
 void ModeTransition(void);
 void ShutdownAnim(void);
 void Heart_Tick(void);
 void DrawSmiley(void);
+void Fire_Init(void);
 void Fire_Tick(void);
 void Matrix_Init(void);
 void Matrix_Tick(void);

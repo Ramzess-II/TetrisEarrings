@@ -63,7 +63,8 @@ void Work (void){
             if (current_mode == 0) Balls_Init();    // Инициализация Пинг-Понга
     		if (current_mode == 1) Tetris_Init();
     		if (current_mode == 2) Snake_Init();
-    		if (current_mode == 5) Matrix_Init();   // Огню и Сердцу инициализация не нужна
+    		if (current_mode == 4) Fire_Init();     // Чистим буфер огня (общая память режимов)
+    		if (current_mode == 5) Matrix_Init();   // Сердцу инициализация не нужна
     		if (current_mode == 6) Stars_Init();    // Инициализация Звезд
     		if (current_mode == 8) Snow_Init();     // Инициализация Снегопада (пустой сугроб)
             auto_mode_switch = 0; // Пользователь сам переключил режим, отключаем авто-смену!
@@ -100,7 +101,8 @@ void Work (void){
         if (current_mode == 0) Balls_Init();    // Инициализация Пинг-Понга
 		if (current_mode == 1) Tetris_Init();
 		if (current_mode == 2) Snake_Init();
-		if (current_mode == 5) Matrix_Init();   // Огню и Сердцу инициализация не нужна
+		if (current_mode == 4) Fire_Init();     // Чистим буфер огня (общая память режимов)
+		if (current_mode == 5) Matrix_Init();   // Сердцу инициализация не нужна
 		if (current_mode == 6) Stars_Init();    // Инициализация Звезд
 		if (current_mode == 8) Snow_Init();     // Инициализация Снегопада (пустой сугроб)
         mode_timer = HAL_GetTick();
@@ -139,7 +141,7 @@ void Work (void){
 		}
 	}
 	else if (current_mode == 5) {                         // 5: Матрица
-		if (current_time - action_timer >= 80) {          // 80 мс - чтобы хвосты успевали таять
+		if (current_time - action_timer >= 40) {          // 40 мс: капли шагают раз в 2..4 кадра (разная скорость)
 			Matrix_Tick();
 			action_timer = current_time;
 		}

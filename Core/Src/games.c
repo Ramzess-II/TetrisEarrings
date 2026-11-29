@@ -273,23 +273,53 @@ void BotMove(void) {
 	  }
   }
 }
+// Собранные линии вспыхивают белым и плавно гаснут, прежде чем исчезнуть
+static void LineClearAnim(void) {
+  uint16_t full_rows = 0;
+  for (int y = 0; y < MAX_Y; y++) {
+	  uint8_t full = 1;
+	  for (int x = 0; x < MAX_X; x++) {
+		  if (gameBoard[y][x] == 0) { full = 0; break; }
+	  }
+	  if (full) full_rows |= (1 << y);
+  }
+  if (!full_rows) return;
+
+  const uint8_t levels[] = {35, 35, 35, 28, 21, 14, 7, 0}; // Вспышка ~100 мс и затухание
+  DrawGame();
+  for (uint8_t s = 0; s < sizeof(levels); s++) {
+	  for (int y = 0; y < MAX_Y; y++) {
+		  if (!(full_rows & (1 << y))) continue;
+		  for (int x = 0; x < MAX_X; x++) SetPixel(x, y, levels[s], levels[s], levels[s]);
+	  }
+	  UpdateMatrix();
+	  HAL_Delay(40);
+  }
+}
+
+#define TETRIS_BOT_TICKS     2   // Бот поворачивает/сдвигает фигуру раз в 2 тика (100 мс)
+#define TETRIS_GRAVITY_TICKS 5   // Фигура падает на строку раз в 5 тиков (250 мс)
+
 // Главный игровой тик
 void GameTick(void) {
-  game_tick_counter++;
+  static uint8_t bot_tick = 0;
 
-  // Бот делает горизонтальный шаг или поворот каждые 3 тика
-  if (game_tick_counter % 3 == 0) {
-	  BotMove();
-  }
-
-  // Гравитация тянет фигуру вниз каждые 5 тиков (падает медленнее, чем двигается вбок)
-  if (game_tick_counter >= 5) {
-	  game_tick_counter = 0; // Сбрасываем счетчик
+  if (current_rotation != target_rot || current_x != target_x) {
+	  // Пока бот не довел фигуру до выбранного места, она не падает - иначе при высоком
+	  // стакане фигура ложилась по пути раньше, чем бот успевал ее довернуть и додвинуть
+	  if (++bot_tick >= TETRIS_BOT_TICKS) {
+		  bot_tick = 0;
+		  BotMove();
+	  }
+	  game_tick_counter = 0;
+  } else if (++game_tick_counter >= TETRIS_GRAVITY_TICKS) {
+	  game_tick_counter = 0;
 
 	  if (!CheckCollision(current_x, current_y - 1, current_rotation)) {
 		  current_y--;
 	  } else {
 		  LockPiece();
+		  LineClearAnim();
 		  ClearLines();
 		  SpawnPiece();
 	  }
@@ -299,22 +329,32 @@ void GameTick(void) {
   UpdateMatrix();
 }
 
-// Спавн еды в случайном свободном месте
-void Snake_SpawnFood(void) {
-  uint8_t valid = 0;
-  while (!valid) {
-	  food.x = rand() % MAX_X;
-	  food.y = rand() % MAX_Y;
+static uint8_t Snake_Occupies(int8_t x, int8_t y) {
+  for (int i = 0; i < snake_len; i++) {
+	  if (snake[i].x == x && snake[i].y == y) return 1;
+  }
+  return 0;
+}
 
-	  valid = 1;
-	  // Проверяем, чтобы еда не появилась внутри змейки
-	  for (int i = 0; i < snake_len; i++) {
-		  if (snake[i].x == food.x && snake[i].y == food.y) {
-			  valid = 0;
-			  break;
+// Еда в случайной свободной клетке. Выбираем среди реально свободных клеток, а не
+// "кидаем кубик, пока не попадем" - иначе на почти заполненном поле цикл крутился
+// бы долго, а на полностью заполненном - вечно. Возвращает 0, если места нет.
+uint8_t Snake_SpawnFood(void) {
+  uint8_t free_count = MAX_X * MAX_Y - snake_len;
+  if (free_count == 0) return 0;
+  uint8_t pick = rand() % free_count;
+  for (int8_t y = 0; y < MAX_Y; y++) {
+	  for (int8_t x = 0; x < MAX_X; x++) {
+		  if (Snake_Occupies(x, y)) continue;
+		  if (pick == 0) {
+			  food.x = x;
+			  food.y = y;
+			  return 1;
 		  }
+		  pick--;
 	  }
   }
+  return 0;
 }
 
 // Сброс и инициализация игры Змейка
@@ -343,7 +383,33 @@ uint8_t Snake_IsSafe(int8_t x, int8_t y) {
   return 1;
 }
 
-// Логика выбора направления для Авто-Бота
+// Сколько клеток окажется доступно голове, если она шагнет в (sx, sy). Тело (кроме
+// хвоста, который уедет) считаем стеной и "заливаем" поле от новой головы.
+static uint8_t Snake_FreeArea(int8_t sx, int8_t sy) {
+  uint8_t occ[MAX_Y][MAX_X] = {0}; // 0 - свободно, 1 - тело, 2 - достижимо
+  for (int i = 0; i < snake_len - 1; i++) occ[snake[i].y][snake[i].x] = 1;
+  occ[sy][sx] = 2;
+
+  uint8_t area = 0, changed = 1;
+  while (changed) {
+	  changed = 0;
+	  for (int8_t y = 0; y < MAX_Y; y++) {
+		  for (int8_t x = 0; x < MAX_X; x++) {
+			  if (occ[y][x] != 0) continue;
+			  if ((x > 0 && occ[y][x - 1] == 2) || (x < MAX_X - 1 && occ[y][x + 1] == 2) ||
+				  (y > 0 && occ[y - 1][x] == 2) || (y < MAX_Y - 1 && occ[y + 1][x] == 2)) {
+				  occ[y][x] = 2;
+				  area++;
+				  changed = 1;
+			  }
+		  }
+	  }
+  }
+  return area;
+}
+
+// Логика выбора направления для Авто-Бота: идем к еде, но только туда, где
+// после хода останется места не меньше длины змейки - чтобы не заезжать в тупики
 void Snake_BotLogic(void) {
   Point head = snake[0];
 
@@ -351,63 +417,56 @@ void Snake_BotLogic(void) {
   int8_t dx[4] = {0, 0, -1, 1};
   int8_t dy[4] = {1, -1, 0, 0};
 
-  int best_dir = -1;
-  int min_dist = 999;
+  int best_dir = -1, min_dist = 999;     // Лучший "просторный" ход к еде
+  int roomiest_dir = -1, max_area = -1;  // Запасной вариант: ход с максимумом места
 
-  // 1. Пытаемся найти безопасный шаг, который приблизит нас к еде
   for (int i = 0; i < 4; i++) {
-	  // Нельзя разворачиваться на 180 градусов
-	  if (dx[i] == -dir_x && dy[i] == -dir_y) continue;
+	  if (dx[i] == -dir_x && dy[i] == -dir_y) continue; // Нельзя разворачиваться на 180 градусов
 
 	  int8_t next_x = head.x + dx[i];
 	  int8_t next_y = head.y + dy[i];
+	  if (!Snake_IsSafe(next_x, next_y)) continue;
 
-	  if (Snake_IsSafe(next_x, next_y)) {
-		  // Расстояние до еды (Манхэттенское)
-		  int dist = abs(food.x - next_x) + abs(food.y - next_y);
-		  if (dist < min_dist) {
-			  min_dist = dist;
-			  best_dir = i;
-		  }
+	  int area = Snake_FreeArea(next_x, next_y);
+	  int dist = abs(food.x - next_x) + abs(food.y - next_y); // Манхэттенское расстояние до еды
+
+	  if (area >= snake_len && dist < min_dist) {
+		  min_dist = dist;
+		  best_dir = i;
+	  }
+	  if (area > max_area) {
+		  max_area = area;
+		  roomiest_dir = i;
 	  }
   }
 
-  // 2. Если путь к еде заблокирован, выбираем ЛЮБОЙ безопасный поворот
-  if (best_dir == -1) {
-	  for (int i = 0; i < 4; i++) {
-		  if (dx[i] == -dir_x && dy[i] == -dir_y) continue;
-		  if (Snake_IsSafe(head.x + dx[i], head.y + dy[i])) {
-			  best_dir = i;
-			  break;
-		  }
-	  }
-  }
-
-  // Применяем выбранное направление
+  if (best_dir == -1) best_dir = roomiest_dir;
   if (best_dir != -1) {
 	  dir_x = dx[best_dir];
 	  dir_y = dy[best_dir];
   }
 }
 
-// Анимация врезания (Game Over)
-void Snake_GameOverAnim(void) {
-  // Вспышка красным
-  for (int i = 0; i < 3; i++) {
-	  ClearScreen();
-	  UpdateMatrix();
-	  HAL_Delay(100);
-
-	  // Заливаем всё красным
-	  for (int y = 0; y < MAX_Y; y++) {
-		  for (int x = 0; x < MAX_X; x++) {
-			  SetPixel(x, y, 30, 0, 0);
-		  }
-	  }
-	  UpdateMatrix();
-	  HAL_Delay(100);
+// Отрисовка змейки с общей яркостью pct (%): голова красная, тело зеленое
+// с градиентом от яркой шеи к тусклому хвосту - так видно, куда она ползет
+static void Snake_Draw(uint8_t pct) {
+  ClearScreen();
+  SetPixel(food.x, food.y, 0, 0, 40 * pct / 100); // Приманка (синяя)
+  for (int i = 1; i < snake_len; i++) {
+	  uint8_t g = 8 + 22 * (snake_len - 1 - i) / (snake_len - 1);
+	  SetPixel(snake[i].x, snake[i].y, 0, g * pct / 100, 0);
   }
+  SetPixel(snake[0].x, snake[0].y, 40 * pct / 100, 0, 0);
+  UpdateMatrix();
+}
 
+// Конец игры: вместо резких красных вспышек на весь экран змейка плавно гаснет
+void Snake_GameOverAnim(void) {
+  for (int8_t pct = 90; pct >= 0; pct -= 10) {
+	  Snake_Draw(pct);
+	  HAL_Delay(60);
+  }
+  HAL_Delay(300);
   Snake_Init(); // Перезапускаем игру
 }
 
@@ -424,38 +483,24 @@ void Snake_Tick(void) {
 	  return;
   }
 
-  // Проверка съедания еды
   uint8_t ate_food = (new_x == food.x && new_y == food.y);
+  if (ate_food && snake_len < SNAKE_MAX_LEN) snake_len++;
 
-  if (ate_food) {
-	  if (snake_len < SNAKE_MAX_LEN) snake_len++;
-	  Snake_SpawnFood();
-  }
-
-  // Двигаем тело (каждый сегмент занимает место предыдущего)
+  // Двигаем тело (каждый сегмент занимает место предыдущего) и голову
   for (int i = snake_len - 1; i > 0; i--) {
 	  snake[i] = snake[i - 1];
   }
-
-  // Двигаем голову
   snake[0].x = new_x;
   snake[0].y = new_y;
 
-  // ОТРИСОВКА
-  ClearScreen();
-
-  // 1. Рисуем приманку (Синяя)
-  SetPixel(food.x, food.y, 0, 0, 40);
-
-  // 2. Рисуем тело змейки (Зеленое)
-  for (int i = 1; i < snake_len; i++) {
-	  SetPixel(snake[i].x, snake[i].y, 0, 30, 0);
+  // Новую еду ставим только после сдвига тела, иначе она могла появиться под головой
+  if (ate_food && !Snake_SpawnFood()) {
+	  // Змейка заполнила всё поле - победа! Плавно гасим и начинаем заново
+	  Snake_GameOverAnim();
+	  return;
   }
 
-  // 3. Рисуем голову змейки (Красная)
-  SetPixel(snake[0].x, snake[0].y, 40, 0, 0);
-
-  UpdateMatrix();
+  Snake_Draw(100);
 }
 
 // --- ИНИЦИАЛИЗАЦИЯ ТЕТРИСА ---

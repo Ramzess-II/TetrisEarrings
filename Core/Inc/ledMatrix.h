@@ -20,6 +20,8 @@ extern "C" {
 void ClearScreen(void);
 void UpdateMatrix(void);
 void SetPixel(uint8_t x, uint8_t y, uint8_t r, uint8_t g, uint8_t b);
+void GetPixel(uint8_t x, uint8_t y, uint8_t *r, uint8_t *g, uint8_t *b);
+void AddPixel(uint8_t x, uint8_t y, uint8_t r, uint8_t g, uint8_t b);
 uint16_t GetLEDIndex(uint8_t x, uint8_t y);
 //----------------------- объявим структуры ----------------------------------//
 

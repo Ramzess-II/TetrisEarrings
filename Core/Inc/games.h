@@ -38,7 +38,7 @@ void GameOverAnim(void);
 void SpawnPiece(void);
 void BotMove(void);
 void GameTick(void);
-void Snake_SpawnFood(void);
+uint8_t Snake_SpawnFood(void);
 void Snake_Init(void);
 uint8_t Snake_IsSafe(int8_t x, int8_t y);
 void Snake_BotLogic(void);
