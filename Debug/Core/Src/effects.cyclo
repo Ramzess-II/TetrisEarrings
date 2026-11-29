@@ -1,8 +1,9 @@
-../Core/Src/effects.c:566:16:SnowGroundLevel	4
-../Core/Src/effects.c:574:13:SnowDeposit	4
-../Core/Src/effects.c:588:13:SnowTakeTop	3
-../Core/Src/effects.c:596:13:SnowAddLum	9
-../Core/Src/effects.c:619:16:SnowRestY	3
+../Core/Src/effects.c:564:16:SnowGroundLevel	4
+../Core/Src/effects.c:572:13:SnowDeposit	4
+../Core/Src/effects.c:586:13:SnowTakeTop	3
+../Core/Src/effects.c:597:16:SnowSegment	1
+../Core/Src/effects.c:613:13:SnowDrawFlake	7
+../Core/Src/effects.c:603:13:SnowPickNext	5
 ../Core/Src/effects.c:10:6:DrawSmiley	1
 ../Core/Src/effects.c:35:6:DrawHeart	1
 ../Core/Src/effects.c:81:6:Heart_Tick	5
@@ -20,5 +21,5 @@
 ../Core/Src/effects.c:418:6:DrawSmoothBall	7
 ../Core/Src/effects.c:450:6:Balls_Init	1
 ../Core/Src/effects.c:464:6:Balls_Tick	15
-../Core/Src/effects.c:557:6:Snow_Init	4
-../Core/Src/effects.c:629:6:Snow_Tick	35
+../Core/Src/effects.c:555:6:Snow_Init	4
+../Core/Src/effects.c:633:6:Snow_Tick	34

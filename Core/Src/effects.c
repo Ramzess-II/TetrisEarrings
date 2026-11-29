@@ -534,30 +534,28 @@ void Balls_Tick(void) {
 }
 
 // ================= РЕЖИМ: СНЕГОПАД =================
-#define SNOW_FLAKES       4   // Сколько снежинок может лететь одновременно
-#define SNOW_PILE_ROWS    2   // Сугроб растет максимум на 2 нижние строки
+#define SNOW_FLAKES       8   // Сколько снежинок может лететь одновременно
+#define SNOW_PILE_ROWS    3   // Сугроб растет максимум на 3 нижние строки
 #define SNOW_CELL_FULL    60  // Сколько "снега" вмещает одна клетка сугроба
-#define SNOW_MELT_CHANCE  15  // Клетка сугроба теряет единицу снега с шансом 1 из N за кадр
-#define SNOW_FADE_STEP    10  // На сколько % за кадр снежинка зажигается/гаснет (10 кадров = 0.3 с)
-#define SNOW_DROP_CENTER  3   // Сколько снега за кадр растворения уходит в колонку снежинки...
-#define SNOW_DROP_SIDE    1   // ...и в каждую соседнюю
+#define SNOW_FADE_STEP    10  // На сколько % за кадр легшая снежинка гаснет (10 кадров = 0.3 с)
+#define SNOW_DROP         2   // Сколько снега за кадр растворения снежинка отдает сугробу (итого 20)
 #define SNOW_SLOPE        20  // При таком перепаде высот соседних колонок снег осыпается вбок
-#define SNOW_SPAWN_MIN    30  // Пауза между снежинками: от 30 кадров (0.9 с)...
-#define SNOW_SPAWN_MAX    70  // ...до 70 кадров (2.1 с)
-#define SNOW_STEP_FADE    30  // Какую часть (%) шага на строку вниз светодиоды перетекают; остальное время снежинка стоит четко в своих клетках
-#define SNOW_CENTER_LUM   40  // Яркость центра снежинки
-#define SNOW_ARM_LUM      12  // Яркость лучей снежинки
+#define SNOW_SPAWN_MIN    8   // Пауза между снежинками: от 8 кадров (0.24 с)...
+#define SNOW_SPAWN_MAX    24  // ...до 24 кадров (0.72 с)
+#define SNOW_SPEED_MIN    7   // Скорость падения: от 7 до 11 субпикселей за кадр
+#define SNOW_SPEED_MAX    11  // (строка за 0.3..0.5 с) - у каждой снежинки своя
+#define SNOW_DRIFT_CHANCE 3   // На каждой строке снежинка с шансом 1 из N сдвигается в соседнюю колонку
+#define SNOW_STEP_FADE    30  // Какую часть (%) шага на строку вниз светодиоды перетекают; остальное время снежинка стоит четко в своей клетке
+#define SNOW_FLAKE_LUM    45  // Яркость снежинки
 
-// Формы снежинок: центр + 4 луча, смещения {dx, dy} от центра (первый элемент - сам центр)
-static const int8_t snow_shapes[2][5][2] = {
-    {{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1}},    // "+"
-    {{0, 0}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}},  // "x" - крестик под 45 градусов
-};
+// Скорость таяния строк сугроба: клетка теряет единицу снега с шансом 1 из N за кадр.
+// Нижняя строка тает медленнее всех, верхняя - быстрее всех.
+static const uint8_t snow_melt_chance[SNOW_PILE_ROWS] = {60, 25, 7};
 
 void Snow_Init(void) {
     for (int i = 0; i < SNOW_FLAKES; i++) snow_flakes[i].active = 0;
     for (int y = 0; y < SNOW_PILE_ROWS; y++) {
-        for (int x = 0; x < MAX_X; x++) snow_pile[y][x] = 0;
+        for (int x = 0; x < MAX_X; x++) snow_pile[y][x] = 0; // При старте сугроба нет - он намерзает постепенно
     }
     snow_next_spawn = 0; // Первая снежинка - сразу
 }
@@ -586,70 +584,73 @@ static void SnowDeposit(int8_t x, uint8_t amount) {
 
 // Снимаем единицу снега с верхушки колонки (для осыпания вбок)
 static void SnowTakeTop(int8_t x) {
-    if (snow_pile[1][x] > 0) snow_pile[1][x]--;
-    else if (snow_pile[0][x] > 0) snow_pile[0][x]--;
-}
-
-// Добавляем яркость в колонку x на высоте y (в субпикселях). Большую часть шага
-// снежинка стоит четко в своей строке, и только в середине шага (SNOW_STEP_FADE %)
-// светодиоды плавно перетекают со строки на строку - без размазывания на две клетки.
-static void SnowAddLum(uint8_t lum[MAX_Y][MAX_X], int8_t x, int16_t y, uint8_t intensity) {
-    if (x < 0 || x >= MAX_X) return;
-    int16_t row = y / 100;
-    int16_t frac = y % 100;
-    if (frac < 0) { frac += 100; row--; }
-
-    int16_t w = (frac - (50 - SNOW_STEP_FADE / 2)) * 100 / SNOW_STEP_FADE; // Доля верхней строки, %
-    if (w < 0) w = 0;
-    else if (w > 100) w = 100;
-
-    uint8_t parts[2];
-    parts[1] = intensity * w / 100;
-    parts[0] = intensity - parts[1];
-    for (uint8_t k = 0; k < 2; k++) {
-        int16_t r = row + k;
-        if (r >= 0 && r < MAX_Y && parts[k] > 0) {
-            uint16_t sum = lum[r][x] + parts[k];
-            lum[r][x] = (sum > 255) ? 255 : sum;
+    for (int8_t row = SNOW_PILE_ROWS - 1; row >= 0; row--) {
+        if (snow_pile[row][x] > 0) {
+            snow_pile[row][x]--;
+            return;
         }
     }
 }
 
-// Самая низкая высота центра, на которой ни один луч снежинки еще не уходит в сугроб
-static int16_t SnowRestY(uint8_t i) {
-    int8_t best = 0;
-    for (uint8_t k = 0; k < 5; k++) {
-        const int8_t *d = snow_shapes[snow_flakes[i].shape][k];
-        int8_t need = SnowGroundLevel(snow_flakes[i].x + d[0]) - d[1];
-        if (need > best) best = need;
+// Строка, в которую снежинка спускается на текущем шаге: y лежит в (seg*100, seg*100+100].
+// При y = seg*100+100 она еще целиком в строке seg+1, при y = seg*100 - уже целиком в строке seg.
+static int16_t SnowSegment(int16_t y) {
+    return (y + 99) / 100 - 1; // y всегда >= 0, деление безопасно
+}
+
+// На новой строке снежинка иногда сдвигается в соседнюю колонку - снег падает хаотично.
+// Сдвиг запрещен, если в той колонке сугроб уже выше строки, куда спускаемся.
+static void SnowPickNext(uint8_t i, int16_t seg) {
+    int8_t nx = snow_flakes[i].x;
+    if (rand() % SNOW_DRIFT_CHANCE == 0) nx += (rand() & 1) ? 1 : -1;
+    if (nx < 0 || nx >= MAX_X || SnowGroundLevel(nx) > seg) nx = snow_flakes[i].x;
+    snow_flakes[i].nx = nx;
+}
+
+// Добавляем снежинку в буфер яркости. Большую часть шага она стоит четко в своей клетке,
+// и только в середине шага (SNOW_STEP_FADE %) светодиоды плавно перетекают из клетки
+// (x, seg+1) в клетку (nx, seg) - без размазывания на несколько клеток.
+static void SnowDrawFlake(uint8_t lum[MAX_Y][MAX_X], uint8_t i, uint8_t intensity) {
+    int16_t seg = SnowSegment(snow_flakes[i].y);
+    int16_t frac = snow_flakes[i].y - seg * 100; // 1..100, 100 - целиком в верхней клетке
+
+    int16_t w = (frac - (50 - SNOW_STEP_FADE / 2)) * 100 / SNOW_STEP_FADE; // Доля верхней клетки, %
+    if (w < 0) w = 0;
+    else if (w > 100) w = 100;
+
+    uint8_t up = intensity * w / 100;
+    uint8_t parts[2] = {intensity - up, up};
+    int8_t cols[2] = {snow_flakes[i].nx, snow_flakes[i].x};
+    for (uint8_t k = 0; k < 2; k++) {
+        int16_t r = seg + k;
+        if (r >= 0 && r < MAX_Y && parts[k] > 0) {
+            uint16_t sum = lum[r][cols[k]] + parts[k];
+            lum[r][cols[k]] = (sum > 255) ? 255 : sum;
+        }
     }
-    return best * 100;
 }
 
 void Snow_Tick(void) {
-    // 1. Новая снежинка по таймеру (без долгих пустых пауз). Появляется целиком
-    //    в верхней части экрана и плавно зажигается; колонки 1..4 - лучи всегда видны полностью.
+    // 1. Новая снежинка по таймеру в случайной колонке. Появляется над экраном,
+    //    так что сама плавно "въезжает" в верхнюю строку.
     if (snow_next_spawn > 0) {
         snow_next_spawn--;
     } else {
-        int8_t nx = 1 + rand() % (MAX_X - 2);
-        uint8_t speed = 6 + (rand() % 3);
+        int8_t nx = rand() % MAX_X;
         uint8_t crowded = 0;
         for (int i = 0; i < SNOW_FLAKES; i++) {
-            if (snow_flakes[i].active && !snow_flakes[i].landed && abs(snow_flakes[i].x - nx) <= 2) {
-                if (snow_flakes[i].y > (MAX_Y - 5) * 100) crowded = 1;          // Еще слишком близко к месту появления
-                if (snow_flakes[i].speed < speed) speed = snow_flakes[i].speed; // Не догонять снежинку под собой
-            }
+            if (snow_flakes[i].active && !snow_flakes[i].landed && abs(snow_flakes[i].x - nx) <= 1
+                && snow_flakes[i].y > (MAX_Y - 1) * 100) crowded = 1; // Рядом еще не отлетела прошлая снежинка
         }
         for (int i = 0; i < SNOW_FLAKES && !crowded; i++) {
             if (!snow_flakes[i].active) {
                 snow_flakes[i].x = nx;
-                snow_flakes[i].y = (MAX_Y - 2) * 100; // Центр на 9-й строке, верхний луч - на самой верхней
-                snow_flakes[i].speed = speed;
-                snow_flakes[i].bright = 0;
-                snow_flakes[i].shape = rand() % 2;
+                snow_flakes[i].y = MAX_Y * 100; // Строкой выше экрана
+                snow_flakes[i].speed = SNOW_SPEED_MIN + rand() % (SNOW_SPEED_MAX - SNOW_SPEED_MIN + 1);
+                snow_flakes[i].bright = 100;
                 snow_flakes[i].landed = 0;
                 snow_flakes[i].active = 1;
+                SnowPickNext(i, MAX_Y - 1);
                 snow_next_spawn = SNOW_SPAWN_MIN + rand() % (SNOW_SPAWN_MAX - SNOW_SPAWN_MIN);
                 break;
             }
@@ -661,32 +662,42 @@ void Snow_Tick(void) {
         if (!snow_flakes[i].active) continue;
 
         if (!snow_flakes[i].landed) {
-            if (snow_flakes[i].bright < 100) snow_flakes[i].bright += SNOW_FADE_STEP;
+            int16_t seg_old = SnowSegment(snow_flakes[i].y);
             snow_flakes[i].y -= snow_flakes[i].speed;
-            int16_t rest = SnowRestY(i);
+            int16_t rest = SnowGroundLevel(snow_flakes[i].nx) * 100;
             if (snow_flakes[i].y <= rest) {
-                snow_flakes[i].y = rest;
+                snow_flakes[i].y = rest;                 // Легла на верхушку сугроба
+                snow_flakes[i].x = snow_flakes[i].nx;
                 snow_flakes[i].landed = 1;
+            } else {
+                int16_t seg = SnowSegment(snow_flakes[i].y);
+                if (seg != seg_old) {                    // Дошла до новой строки - выбираем, куда дальше
+                    snow_flakes[i].x = snow_flakes[i].nx;
+                    SnowPickNext(i, seg);
+                }
             }
         } else {
-            SnowDeposit(snow_flakes[i].x, SNOW_DROP_CENTER);
-            SnowDeposit(snow_flakes[i].x - 1, SNOW_DROP_SIDE);
-            SnowDeposit(snow_flakes[i].x + 1, SNOW_DROP_SIDE);
+            SnowDeposit(snow_flakes[i].x, SNOW_DROP);
             snow_flakes[i].bright = (snow_flakes[i].bright > SNOW_FADE_STEP) ? snow_flakes[i].bright - SNOW_FADE_STEP : 0;
             if (snow_flakes[i].bright == 0) snow_flakes[i].active = 0;
         }
     }
 
-    // 3. Сугроб: верхний слой оседает вниз, снег осыпается с горок к соседям, и всё потихоньку тает
+    // 3. Сугроб: снег оседает вниз, осыпается с горок к соседям и тает (верхние строки - быстрее)
     for (int8_t x = 0; x < MAX_X; x++) {
-        uint8_t room = SNOW_CELL_FULL - snow_pile[0][x];
-        uint8_t move = (snow_pile[1][x] < room) ? snow_pile[1][x] : room;
-        snow_pile[0][x] += move;
-        snow_pile[1][x] -= move;
+        for (uint8_t row = 0; row < SNOW_PILE_ROWS - 1; row++) {
+            uint8_t room = SNOW_CELL_FULL - snow_pile[row][x];
+            uint8_t move = (snow_pile[row + 1][x] < room) ? snow_pile[row + 1][x] : room;
+            snow_pile[row][x] += move;
+            snow_pile[row + 1][x] -= move;
+        }
     }
     for (int8_t x = 0; x < MAX_X - 1; x++) {
-        int16_t h0 = snow_pile[0][x] + snow_pile[1][x];
-        int16_t h1 = snow_pile[0][x + 1] + snow_pile[1][x + 1];
+        int16_t h0 = 0, h1 = 0;
+        for (uint8_t row = 0; row < SNOW_PILE_ROWS; row++) {
+            h0 += snow_pile[row][x];
+            h1 += snow_pile[row][x + 1];
+        }
         if (h0 > h1 + SNOW_SLOPE) {
             SnowTakeTop(x);
             SnowDeposit(x + 1, 1);
@@ -697,7 +708,7 @@ void Snow_Tick(void) {
     }
     for (int8_t x = 0; x < MAX_X; x++) {
         for (uint8_t row = 0; row < SNOW_PILE_ROWS; row++) {
-            if (snow_pile[row][x] > 0 && rand() % SNOW_MELT_CHANCE == 0) snow_pile[row][x]--;
+            if (snow_pile[row][x] > 0 && rand() % snow_melt_chance[row] == 0) snow_pile[row][x]--;
         }
     }
 
@@ -708,13 +719,7 @@ void Snow_Tick(void) {
         for (uint8_t x = 0; x < MAX_X; x++) lum[row][x] = snow_pile[row][x] * 2 / 3;
     }
     for (int i = 0; i < SNOW_FLAKES; i++) {
-        if (!snow_flakes[i].active) continue;
-        uint8_t center = SNOW_CENTER_LUM * snow_flakes[i].bright / 100;
-        uint8_t arm = SNOW_ARM_LUM * snow_flakes[i].bright / 100;
-        for (uint8_t k = 0; k < 5; k++) {
-            const int8_t *d = snow_shapes[snow_flakes[i].shape][k];
-            SnowAddLum(lum, snow_flakes[i].x + d[0], snow_flakes[i].y + d[1] * 100, k == 0 ? center : arm);
-        }
+        if (snow_flakes[i].active) SnowDrawFlake(lum, i, SNOW_FLAKE_LUM * snow_flakes[i].bright / 100);
     }
     for (uint8_t y = 0; y < MAX_Y; y++) {
         for (uint8_t x = 0; x < MAX_X; x++) {
