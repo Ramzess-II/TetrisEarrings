@@ -1,3 +1,6 @@
+../Core/Src/effects.c:534:16:SnowGroundLevel	3
+../Core/Src/effects.c:541:13:SnowDeposit	4
+../Core/Src/effects.c:556:13:DrawSnowflake	2
 ../Core/Src/effects.c:9:6:DrawSmiley	1
 ../Core/Src/effects.c:34:6:DrawHeart	1
 ../Core/Src/effects.c:75:6:Heart_Tick	3
@@ -14,5 +17,5 @@
 ../Core/Src/effects.c:392:6:DrawSmoothBall	7
 ../Core/Src/effects.c:423:6:Balls_Init	1
 ../Core/Src/effects.c:437:6:Balls_Tick	22
-../Core/Src/effects.c:519:6:Rain_Init	3
-../Core/Src/effects.c:524:6:Rain_Tick	22
+../Core/Src/effects.c:526:6:Snow_Init	4
+../Core/Src/effects.c:568:6:Snow_Tick	25

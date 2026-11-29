@@ -65,7 +65,7 @@ void Work (void){
     		if (current_mode == 2) Snake_Init();
     		if (current_mode == 5) Matrix_Init();   // Огню и Сердцу инициализация не нужна
     		if (current_mode == 6) Stars_Init();    // Инициализация Звезд
-    		if (current_mode == 8) Rain_Init();     // <-- Инициализация Дождя
+    		if (current_mode == 8) Snow_Init();     // Инициализация Снегопада (пустой сугроб)
             auto_mode_switch = 0; // Пользователь сам переключил режим, отключаем авто-смену!
         }
     }
@@ -102,7 +102,7 @@ void Work (void){
 		if (current_mode == 2) Snake_Init();
 		if (current_mode == 5) Matrix_Init();   // Огню и Сердцу инициализация не нужна
 		if (current_mode == 6) Stars_Init();    // Инициализация Звезд
-		if (current_mode == 8) Rain_Init();     // <-- Инициализация Дождя
+		if (current_mode == 8) Snow_Init();     // Инициализация Снегопада (пустой сугроб)
         mode_timer = HAL_GetTick();
     }
 
@@ -156,9 +156,9 @@ void Work (void){
 			action_timer = current_time;
 		}
 	}
-	else if (current_mode == 8) {                         // РЕЖИМ 8: Дождь
-	    if (current_time - action_timer >= 30) {          // 30 мс для плавной физики
-	        Rain_Tick();
+	else if (current_mode == 8) {                         // РЕЖИМ 8: Снегопад
+	    if (current_time - action_timer >= 30) {          // 30 мс для плавного падения
+	        Snow_Tick();
 	        action_timer = current_time;
 	    }
 	}

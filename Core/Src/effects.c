@@ -515,104 +515,125 @@ void Balls_Tick(void) {
     UpdateMatrix();
 }
 
-// ================= РЕЖИМ: ДОЖДЬ НА СТЕКЛЕ =================
-void Rain_Init(void) {
-    for(int i = 0; i < 4; i++) rain_drops[i].active = 0;
-    for(int i = 0; i < 8; i++) rain_splashes[i].active = 0;
+// ================= РЕЖИМ: СНЕГОПАД =================
+#define SNOW_FLAKES       3   // Сколько снежинок может лететь одновременно
+#define SNOW_PILE_ROWS    2   // Сугроб растет максимум на 2 нижние строки
+#define SNOW_CELL_FULL    60  // Сколько "снега" вмещает одна клетка сугроба (и ее яркость)
+#define SNOW_MELT_CHANCE  30  // Клетка сугроба теряет единицу снега с шансом 1 из N за кадр
+#define SNOW_DROP_CENTER  30  // Сколько снега снежинка кладет в свою колонку...
+#define SNOW_DROP_SIDE    12  // ...и в каждую соседнюю
+
+void Snow_Init(void) {
+    for (int i = 0; i < SNOW_FLAKES; i++) snow_flakes[i].active = 0;
+    for (int y = 0; y < SNOW_PILE_ROWS; y++) {
+        for (int x = 0; x < MAX_X; x++) snow_pile[y][x] = 0;
+    }
 }
 
-void Rain_Tick(void) {
-    // 1. Создание новых капель (теперь редко!)
-    if (rand() % 100 < 4) { // Шанс снижен с 15% до 4%
-        for (int i = 0; i < 4; i++) {
-            if (!rain_drops[i].active) {
-                rain_drops[i].x = rand() % MAX_X;
-                rain_drops[i].y = (MAX_Y - 1) * 100;
-                rain_drops[i].speed = 18 + (rand() % 12); // Было 15 + rand()%10, ускорили падение примерно на 20%
-                rain_drops[i].active = 1;
+// Сколько нижних строк в колонке уже заполнено снегом целиком
+static uint8_t SnowGroundLevel(int8_t x) {
+    uint8_t level = 0;
+    while (level < SNOW_PILE_ROWS && snow_pile[level][x] >= SNOW_CELL_FULL) level++;
+    return level;
+}
+
+// Насыпаем снег в колонку: сначала в нижнюю строку, излишек - строкой выше
+static void SnowDeposit(int8_t x, uint8_t amount) {
+    if (x < 0 || x >= MAX_X) return;
+    for (uint8_t row = 0; row < SNOW_PILE_ROWS; row++) {
+        uint8_t room = SNOW_CELL_FULL - snow_pile[row][x];
+        if (amount <= room) {
+            snow_pile[row][x] += amount;
+            return;
+        }
+        snow_pile[row][x] = SNOW_CELL_FULL;
+        amount -= room;
+    }
+}
+
+// Снежинка: яркий центр и четыре тусклых луча. Форма чередуется "+" и "x",
+// поэтому снежинка будто медленно поворачивается и мерцает на лету.
+static void DrawSnowflake(int8_t cx, int8_t cy, uint8_t diagonal) {
+    const uint8_t ar = 5, ag = 6, ab = 10; // Лучи - тусклые, холодно-белые
+    if (diagonal) {
+        SetPixel(cx - 1, cy - 1, ar, ag, ab); SetPixel(cx + 1, cy - 1, ar, ag, ab);
+        SetPixel(cx - 1, cy + 1, ar, ag, ab); SetPixel(cx + 1, cy + 1, ar, ag, ab);
+    } else {
+        SetPixel(cx - 1, cy, ar, ag, ab); SetPixel(cx + 1, cy, ar, ag, ab);
+        SetPixel(cx, cy - 1, ar, ag, ab); SetPixel(cx, cy + 1, ar, ag, ab);
+    }
+    SetPixel(cx, cy, 28, 30, 40); // Центр - яркий
+}
+
+void Snow_Tick(void) {
+    // 1. Новая снежинка: редко и не вплотную к другой, только что появившейся сверху
+    if (rand() % 100 < 3) {
+        int8_t nx = rand() % MAX_X;
+        uint8_t crowded = 0;
+        for (int i = 0; i < SNOW_FLAKES; i++) {
+            if (snow_flakes[i].active && snow_flakes[i].y > (MAX_Y - 4) * 100 &&
+                abs(snow_flakes[i].x - nx) <= 2) {
+                crowded = 1;
+            }
+        }
+        for (int i = 0; i < SNOW_FLAKES && !crowded; i++) {
+            if (!snow_flakes[i].active) {
+                snow_flakes[i].x = nx;
+                snow_flakes[i].y = MAX_Y * 100;          // Центр чуть выше экрана - снежинка "вплывает" сверху
+                snow_flakes[i].speed = 5 + (rand() % 5); // Намного медленнее дождя: снег парит
+                snow_flakes[i].phase = rand();
+                snow_flakes[i].active = 1;
                 break;
             }
         }
     }
 
-    // 2. Падение капель
-    for (int i = 0; i < 4; i++) {
-        if (rain_drops[i].active) {
-            rain_drops[i].y -= rain_drops[i].speed;
+    // 2. Падение, покачивание и приземление на сугроб
+    for (int i = 0; i < SNOW_FLAKES; i++) {
+        if (!snow_flakes[i].active) continue;
 
-            // Если капля ударилась о дно
-            if (rain_drops[i].y <= 0) {
-                rain_drops[i].active = 0;
+        snow_flakes[i].y -= snow_flakes[i].speed;
+        snow_flakes[i].phase++;
 
-                // Создаем 2 брызги
-                int spawned = 0;
-                for (int j = 0; j < 8 && spawned < 2; j++) {
-                    if (!rain_splashes[j].active) {
-                        rain_splashes[j].active = 1;
-                        rain_splashes[j].x = rain_drops[i].x * 100;
-                        rain_splashes[j].y = 0;
+        if (rand() % 25 == 0) { // Ветерок: изредка сносит на колонку в сторону
+            int8_t nx = snow_flakes[i].x + ((rand() & 1) ? 1 : -1);
+            if (nx >= 0 && nx < MAX_X) snow_flakes[i].x = nx;
+        }
 
-                        // Разлет в стороны
-                        rain_splashes[j].dx = (spawned == 0) ? (-12 - (rand() % 10)) : (12 + (rand() % 10));
-                        // Брызги подлетают не так высоко
-                        rain_splashes[j].dy = 15 + (rand() % 15);
-                        // Яркость брызги (быстрее тухнет)
-                        rain_splashes[j].life = 40 + (rand() % 20);
-                        spawned++;
-                    }
-                }
-            }
+        int8_t cy = snow_flakes[i].y / 100;
+        if (cy <= SnowGroundLevel(snow_flakes[i].x)) {
+            // Легла на сугроб: больше снега в свою колонку, немного - в соседние
+            SnowDeposit(snow_flakes[i].x, SNOW_DROP_CENTER);
+            SnowDeposit(snow_flakes[i].x - 1, SNOW_DROP_SIDE);
+            SnowDeposit(snow_flakes[i].x + 1, SNOW_DROP_SIDE);
+            snow_flakes[i].active = 0;
         }
     }
 
-    // 3. Полет брызг (с физикой)
-    for (int i = 0; i < 8; i++) {
-        if (rain_splashes[i].active) {
-            rain_splashes[i].x += rain_splashes[i].dx;
-            rain_splashes[i].y += rain_splashes[i].dy;
+    // 3. Сугроб: верхний слой оседает на место растаявшего нижнего, и весь снег потихоньку тает
+    for (int8_t x = 0; x < MAX_X; x++) {
+        uint8_t room = SNOW_CELL_FULL - snow_pile[0][x];
+        uint8_t move = (snow_pile[1][x] < room) ? snow_pile[1][x] : room;
+        snow_pile[0][x] += move;
+        snow_pile[1][x] -= move;
 
-            rain_splashes[i].dy -= 5; // Гравитация стала сильнее (брызги быстрее падают)
-
-            // Брызга гаснет быстрее
-            if (rain_splashes[i].life > 5) {
-                rain_splashes[i].life -= 5;
-            } else {
-                rain_splashes[i].active = 0;
-            }
-
-            if (rain_splashes[i].x <= 0 || rain_splashes[i].x >= (MAX_X - 1) * 100) {
-                rain_splashes[i].dx = -rain_splashes[i].dx;
-            }
-
-            if (rain_splashes[i].y <= 0) {
-                rain_splashes[i].y = 0;
-                rain_splashes[i].dy = 0;
-                rain_splashes[i].dx = rain_splashes[i].dx / 2;
-            }
+        for (uint8_t row = 0; row < SNOW_PILE_ROWS; row++) {
+            if (snow_pile[row][x] > 0 && rand() % SNOW_MELT_CHANCE == 0) snow_pile[row][x]--;
         }
     }
 
-    // 4. Отрисовка
+    // 4. Отрисовка: сначала снежинки, поверх - сугроб, чтобы лучи
+    //    подлетающей снежинки "тонули" в снегу, а не прожигали в нем темные дырки
     ClearScreen();
-
-    // Сначала рисуем брызги
-    for (int i = 0; i < 8; i++) {
-        if (rain_splashes[i].active) {
-            uint8_t l = rain_splashes[i].life;
-            // Цвет брызги: добавляем красный и зеленый, чтобы брызги казались БЕЛЫМИ, а не синими
-            DrawSmoothBall(rain_splashes[i].x, rain_splashes[i].y, l/3, l/2, l);
+    for (int i = 0; i < SNOW_FLAKES; i++) {
+        if (snow_flakes[i].active) {
+            DrawSnowflake(snow_flakes[i].x, snow_flakes[i].y / 100, (snow_flakes[i].phase / 10) & 1);
         }
     }
-
-    // Поверх рисуем сами капли дождя
-    for (int i = 0; i < 4; i++) {
-        if (rain_drops[i].active) {
-            int8_t px = rain_drops[i].x;
-            int8_t py = rain_drops[i].y / 100;
-
-            SetPixel(px, py, 0, 15, 45); // Голова капли (Глубокий сине-голубой)
-            if (py + 1 < MAX_Y) SetPixel(px, py + 1, 0, 5, 20); // Хвост
-            if (py + 2 < MAX_Y) SetPixel(px, py + 2, 0, 1, 5);  // Конец хвоста
+    for (uint8_t row = 0; row < SNOW_PILE_ROWS; row++) {
+        for (uint8_t x = 0; x < MAX_X; x++) {
+            uint8_t v = snow_pile[row][x];
+            if (v > 0) SetPixel(x, row, v / 2, v / 2, (v * 2) / 3); // Чем меньше снега, тем тусклее
         }
     }
 

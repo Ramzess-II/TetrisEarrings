@@ -18,8 +18,8 @@ extern "C" {
 
 #define balls_data (state.p.balls)
 
-#define rain_drops (state.r.drops)
-#define rain_splashes (state.r.splashes)
+#define snow_flakes (state.sn.flakes)
+#define snow_pile   (state.sn.pile)
 //----------------------- объявим функции ------------------------------------//
 void ModeTransition(void);
 void ShutdownAnim(void);
@@ -33,8 +33,8 @@ void Stars_Tick(void);
 void Rainbow_Tick(void);
 void Balls_Init(void);
 void Balls_Tick(void);
-void Rain_Init(void);
-void Rain_Tick(void);
+void Snow_Init(void);
+void Snow_Tick(void);
 //----------------------- объявим структуры ----------------------------------//
 
 
