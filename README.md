@@ -7,9 +7,21 @@
 ![Core](https://img.shields.io/badge/core-Cortex--M0-lightgrey)
 ![IDE](https://img.shields.io/badge/IDE-STM32CubeIDE%201.17.0-03234B)
 ![LEDs](https://img.shields.io/badge/matrix-6×10%20WS2812-orange)
+[![YouTube](https://img.shields.io/badge/YouTube-видео-FF0000?logo=youtube&logoColor=white)](https://www.youtube.com/watch?v=BhYlgRF6Zqg)
+[![Google Drive](https://img.shields.io/badge/Google%20Drive-материалы%20для%20сборки-4285F4?logo=googledrive&logoColor=white)](https://drive.google.com/file/d/1RgEvy0Oso0C7OPcECklylVXCSYQAj_W2/view?usp=sharing)
 
 <p align="center">
   <img src="20260912_095812.jpg" width="420" alt="TetrisEarrings в работе">
+</p>
+
+## Видео
+
+Ролик про серьги — как они выглядят вживую и как работают все режимы:
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=BhYlgRF6Zqg">
+    <img src="https://img.youtube.com/vi/BhYlgRF6Zqg/hqdefault.jpg" width="420" alt="Смотреть видео на YouTube">
+  </a>
 </p>
 
 ## О проекте
@@ -56,11 +68,19 @@
 
 Светодиоды матрицы соединены «змейкой»: чётные строки идут в одну сторону, нечётные — в другую (см. `GetLEDIndex()` в [ledMatrix.c](Core/Src/ledMatrix.c)).
 
-## Электроника (Altium)
+## Материалы для сборки
 
-Исходники платы (схема, разводка, BOM) в Altium Designer: **[ссылка появится здесь]**
+Всё, что нужно, чтобы собрать серьги самостоятельно, лежит на Google Drive:
 
-> Когда проект будет выложен на Google Drive — замените эту строку на ссылку.
+📦 **[Скачать материалы для сборки](https://drive.google.com/file/d/1RgEvy0Oso0C7OPcECklylVXCSYQAj_W2/view?usp=sharing)**
+
+| Что внутри | Для чего |
+|---|---|
+| 📐 Схема | Принципиальная электрическая схема устройства |
+| 🧩 Разводка | Проект печатной платы (Altium Designer) |
+| 📋 BOM | Перечень компонентов для закупки |
+| 🏭 Gerber | Файлы для заказа платы на производстве |
+| 🧊 3D-модели | Модели для печати и визуализации |
 
 ## Сборка и прошивка
 
